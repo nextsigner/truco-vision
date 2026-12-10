@@ -44,8 +44,17 @@ Con **TalkBack** prendido funciona igual: la app le pide a Runik `accesibilidad.
 
 ## Inicio
 
+### Búsqueda automática del servidor
+Al tocar **Unirme a la mesa**, Truco Visión **busca solo el servidor de truco en tu red Wi-Fi**:
+prueba todas las IPs de la red (de `x.x.x.1` a `x.x.x.254`) en el puerto 8765 a la vez, y después
+espera unos segundos el estado de la mesa para elegir la mejor: primero una partida tuya (para
+volver a entrar), después una mesa esperando rival, después cualquier mesa de truco. Sirve tanto
+para un celular con *Crear servidor y mesa en este celular* (del Truco común o de Truco Visión)
+como para jsonwss. La IP encontrada queda guardada como servidor. Tarda unos 5 a 10 segundos.
+Se puede apagar con **Buscar el servidor solo: No** y escribir el servidor a mano.
+
 Se recorre igual, con dos dedos: **Unirme a la mesa**, **Crear servidor y mesa en este celular**,
-**Crear mesa en jsonwss**, **Tu nombre**, **Mesa**, **Servidor**, puntos (30 o 15), flor, faltas y
+**Crear mesa en jsonwss**, **Tu nombre**, **Mesa**, **Buscar el servidor solo**, **Servidor**, puntos (30 o 15), flor, faltas y
 **Cómo se usa**. Para cambiar nombre, mesa o servidor: doble toque, *Escribir* (abre el teclado),
 y después *Listo* (o Intro del teclado). La IP y el servidor se dicen de a números
 ("192 punto 168 punto 0 punto 50").

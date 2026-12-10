@@ -87,6 +87,7 @@ Item {
         property int faltas: 2
         property bool imagenes: true
         property string guardado: ""
+        property bool autoBuscar: true   // al unirse, busca solo el servidor de truco en la red
     }
 
     // ---------- Servidor propio (hace lo mismo que jsonwss) ----------
@@ -200,6 +201,127 @@ Item {
     function servidorHablado() {
         let s = cfg.servidor.trim().replace(/^wss?:\/\//, "")
         return s.replace(/\./g, " punto ").replace(/:/g, " puerto ")
+    }
+
+    // ---------- Búsqueda automática del servidor de truco en la red ----------
+    // Prueba todas las IPs de la red Wi-Fi (x.x.x.1 a x.x.x.254) en el puerto 8765,
+    // todas a la vez. Las que contestan son servidores (otro celular con "Crear
+    // servidor y mesa" o jsonwss). Después espera unos segundos el estado de la
+    // mesa (el que creó la mesa lo repite cada 5 s) para elegir la mejor:
+    //   1) una partida tuya (para volver a entrar), 2) una mesa esperando rival,
+    //   3) cualquier mesa de truco, 4) cualquier servidor que contestó.
+    property bool buscando: false
+    property var sondas: []
+    property var alEncontrar: null
+    function ipsDeRed() {
+        let mias = misIps()
+        let redes = []
+        for (let ip of mias) {
+            let m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(ip)
+            if (m && m[1] !== "127") {
+                let base = m[1] + "." + m[2] + "." + m[3]
+                if (redes.indexOf(base) < 0) redes.push(base)
+            }
+        }
+        let L = []
+        for (let b of redes.slice(0, 2))
+            for (let i = 1; i < 255; i++) {
+                let ip = b + "." + i
+                if (mias.indexOf(ip) < 0) L.push(ip)
+            }
+        return L
+    }
+    function ipHablada(ip) { return String(ip).split(".").join(" punto ") }
+    function buscarServidor(luego) {
+        if (buscando) { hablar("Ya estoy buscando el servidor. Esperá un momento"); return }
+        let L = ipsDeRed()
+        if (!L.length) {
+            hablar("No encontré la red Wi-Fi de este celular. Fijate que esté prendido el Wi-Fi")
+            if (luego) luego(null)
+            return
+        }
+        buscando = true
+        alEncontrar = luego
+        armar(false)
+        hablar("Buscando un servidor de truco en tu red. Esperá unos segundos")
+        let S = []
+        for (let ip of L) {
+            try {
+                let so = Qt.createQmlObject("import QtWebSockets; WebSocket { property string ip: \"\"; property var est: null; property bool abierto: false }", r, "sonda")
+                so.ip = ip
+                so.statusChanged.connect(() => {
+                    if (so.status === WebSocket.Open) so.abierto = true
+                })
+                so.textMessageReceived.connect((msg) => {
+                    try {
+                        let d = JSON.parse(msg)
+                        if (d && d.app === "truco" && d.t === "estado" && d.estado && d.estado.jugadores) {
+                            so.est = d.estado
+                            tEsperaEstado.interval = 300      // ya hay una mesa: termina enseguida
+                            tEsperaEstado.restart()
+                        }
+                    } catch (e) {}
+                })
+                so.url = "ws://" + ip + ":" + puertoPropio + "/truco-" + nombreMesa()
+                so.active = true
+                S.push(so)
+            } catch (e) {}
+        }
+        sondas = S
+        tConectarSondas.restart()
+    }
+    Timer {     // 1) 4 s para que contesten los servidores
+        id: tConectarSondas
+        interval: 4000
+        onTriggered: {
+            let abiertas = r.sondas.filter(so => so.abierto)
+            for (let so of r.sondas) if (!so.abierto) { try { so.active = false; so.destroy() } catch (e) {} }
+            r.sondas = abiertas
+            if (!abiertas.length) { r.terminarBusqueda(); return }
+            r.hablar(abiertas.length === 1 ? "Encontré un servidor. Buscando la mesa " + r.cfgMesa()
+                                           : "Encontré " + abiertas.length + " servidores. Buscando la mesa " + r.cfgMesa())
+            tEsperaEstado.interval = 6000
+            tEsperaEstado.restart()
+        }
+    }
+    Timer {     // 2) hasta 6 s esperando el estado de la mesa
+        id: tEsperaEstado
+        interval: 6000
+        onTriggered: r.terminarBusqueda()
+    }
+    function cfgMesa() { return cfg.mesa }
+    function terminarBusqueda() {
+        tConectarSondas.stop()
+        tEsperaEstado.stop()
+        let S = sondas
+        let elegir = (f) => { for (let so of S) if (f(so)) return so; return null }
+        let mia = elegir(so => so.est && T.indiceDe(so.est, cfg.uid) >= 0)
+        let libre = elegir(so => so.est && so.est.jugadores.length < 2)
+        let conMesa = elegir(so => so.est !== null)
+        let so = mia || libre || conMesa || (S.length ? S[0] : null)
+        let ip = so ? so.ip : ""
+        let t
+        if (!so) t = "No encontré ningún servidor de truco en tu red. Fijate que la otra persona haya creado la mesa y que estén en la misma Wi-Fi"
+        else if (mia) t = "Encontré tu partida en " + ipHablada(ip)
+        else if (libre) t = "Encontré la mesa " + cfg.mesa + " esperando rival, en " + ipHablada(ip)
+        else if (conMesa) t = "Encontré la mesa " + cfg.mesa + " en " + ipHablada(ip) + ", pero ya tiene dos jugadores"
+        else t = "Encontré un servidor en " + ipHablada(ip) + ", pero todavía no tiene la mesa " + cfg.mesa
+        for (let x of S) { try { x.active = false; x.destroy() } catch (e) {} }
+        sondas = []
+        buscando = false
+        armar(false)
+        let f = alEncontrar
+        alEncontrar = null
+        if (f) f(so ? ip : null, t)
+        else hablar(t)
+    }
+    // Unirse buscando antes el servidor (si está activada la búsqueda automática)
+    function unirmeBuscando() {
+        if (!cfg.autoBuscar) { unirme(); return }
+        buscarServidor((ip, t) => {
+            if (ip) { cfg.servidor = "ws://" + ip + ":" + puertoPropio; unirme(); hablar(t + ". Entrando a la mesa") }
+            else hablar(t + ". Podés volver a buscar, o apagar la búsqueda automática y escribir el servidor a mano")
+        })
     }
 
     function conectar() {
@@ -444,13 +566,20 @@ Item {
     }
     function itemsInicio() {
         return [
-            op("unirme", "Unirme a la mesa " + cfg.mesa,
-               "Unirme a la mesa " + cfg.mesa + ", en el servidor " + servidorHablado() + ". Tocá dos veces para entrar", () => unirme()),
+            buscando ? op("unirme", "Buscando servidor…", "Buscando un servidor de truco en tu red. Esperá unos segundos",
+                          () => hablar("Ya estoy buscando el servidor. Esperá un momento"))
+            : op("unirme", "Unirme a la mesa " + cfg.mesa,
+                 "Unirme a la mesa " + cfg.mesa + (cfg.autoBuscar ? ". Busca solo el servidor en tu red"
+                                                                  : ", en el servidor " + servidorHablado()) + ". Tocá dos veces para entrar",
+                 () => unirmeBuscando()),
             op("propio", "Crear servidor y mesa en este celular",
                "Crear servidor y mesa en este celular. Tu rival tiene que poner la IP de este celular", () => crearServidor()),
             op("json", "Crear mesa en jsonwss", "Crear mesa en el servidor jsonwss", () => crearMesa(false)),
             op("nombre", "Tu nombre: " + miNombre(), "Tu nombre: " + miNombre() + ". Tocá dos veces para cambiarlo", () => editar("nombre")),
             op("mesa", "Mesa: " + cfg.mesa, "Nombre de la mesa: " + cfg.mesa + ". Tocá dos veces para cambiarlo", () => editar("mesa")),
+            op("auto", "Buscar el servidor solo: " + (cfg.autoBuscar ? "Sí" : "No"),
+               "Buscar el servidor solo en la red: " + (cfg.autoBuscar ? "activado" : "desactivado") + ". Tocá dos veces para cambiar",
+               () => { cfg.autoBuscar = !cfg.autoBuscar; refrescarYDecir() }),
             op("servidor", "Servidor: " + cfg.servidor, "Servidor: " + servidorHablado() + ". Tocá dos veces para cambiarlo", () => editar("servidor")),
             op("meta", "Partida a " + cfg.meta + " puntos", "Partida a " + cfg.meta + " puntos. Tocá dos veces para cambiar a " + (cfg.meta === 30 ? 15 : 30),
                () => { cfg.meta = cfg.meta === 30 ? 15 : 30; refrescarYDecir() }),
