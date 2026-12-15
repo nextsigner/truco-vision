@@ -1,5 +1,5 @@
 import QtQuick
-
+import QtCore
 // Lanzador mínimo (solo QtQuick, para que nunca falle).
 // Carga TrucoApp.qml. Si esa carga falla, Runik no se cierra:
 // el error de QML se muestra acá y se puede copiar.
@@ -18,7 +18,13 @@ Window {
     property var app: null
     property bool salidaConfirmada: false
 
-    // Gesto / botón Atrás de Android: primero pregunta "¿Querés salir del juego?"
+Settings{
+	id: apps
+	property bool autoLoad: false
+	Component.onCompleted: apps.autoLoad=false
+}    
+
+// Gesto / botón Atrás de Android: primero pregunta "¿Querés salir del juego?"
     function atras() {
         if (app && typeof app.pedirSalir === "function") app.pedirSalir()
         else { salidaConfirmada = true; w.close() }
